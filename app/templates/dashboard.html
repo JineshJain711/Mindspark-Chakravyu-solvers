@@ -1,0 +1,263 @@
+{% extends "base.html" %}
+
+{% block title %}Dashboard - Tata Motors Risk Monitor{% endblock %}
+
+{% block content %}
+<div class="row">
+    <div class="col-12">
+        <div class="d-flex justify-content-between align-items-center mb-4">
+            <h1><i class="fas fa-tachometer-alt"></i> Risk Dashboard</h1>
+            <button class="btn btn-primary" onclick="refreshData()">
+                <i class="fas fa-sync-alt"></i> Refresh Data
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- Statistics Cards -->
+<div class="row mb-4">
+    <div class="col-md-3">
+        <div class="card text-white bg-danger">
+            <div class="card-body">
+                <div class="d-flex justify-content-between">
+                    <div>
+                        <h4 class="card-title" id="high-risk-count">-</h4>
+                        <p class="card-text">High Risk Events</p>
+                    </div>
+                    <div class="align-self-center">
+                        <i class="fas fa-exclamation-triangle fa-2x"></i>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-3">
+        <div class="card text-white bg-warning">
+            <div class="card-body">
+                <div class="d-flex justify-content-between">
+                    <div>
+                        <h4 class="card-title" id="medium-risk-count">-</h4>
+                        <p class="card-text">Medium Risk Events</p>
+                    </div>
+                    <div class="align-self-center">
+                        <i class="fas fa-exclamation-circle fa-2x"></i>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-3">
+        <div class="card text-white bg-success">
+            <div class="card-body">
+                <div class="d-flex justify-content-between">
+                    <div>
+                        <h4 class="card-title" id="low-risk-count">-</h4>
+                        <p class="card-text">Low Risk Events</p>
+                    </div>
+                    <div class="align-self-center">
+                        <i class="fas fa-check-circle fa-2x"></i>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-3">
+        <div class="card text-white bg-info">
+            <div class="card-body">
+                <div class="d-flex justify-content-between">
+                    <div>
+                        <h4 class="card-title" id="total-events-count">-</h4>
+                        <p class="card-text">Total Events</p>
+                    </div>
+                    <div class="align-self-center">
+                        <i class="fas fa-list fa-2x"></i>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Charts Row -->
+<div class="row mb-4">
+    <div class="col-md-6">
+        <div class="card">
+            <div class="card-header">
+                <h5><i class="fas fa-chart-pie"></i> Risk Level Distribution</h5>
+            </div>
+            <div class="card-body">
+                <canvas id="riskLevelChart" height="300"></canvas>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-6">
+        <div class="card">
+            <div class="card-header">
+                <h5><i class="fas fa-chart-bar"></i> Risk Type Distribution</h5>
+            </div>
+            <div class="card-body">
+                <canvas id="riskTypeChart" height="300"></canvas>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Recent Events Table -->
+<div class="row">
+    <div class="col-12">
+        <div class="card">
+            <div class="card-header">
+                <h5><i class="fas fa-newspaper"></i> Recent Risk Events</h5>
+            </div>
+            <div class="card-body">
+                <div class="table-responsive">
+                    <table class="table table-striped" id="eventsTable">
+                        <thead>
+                            <tr>
+                                <th>Date</th>
+                                <th>Title</th>
+                                <th>Risk Level</th>
+                                <th>Risk Type</th>
+                                <th>Severity Score</th>
+                                <th>Impacted Entity</th>
+                            </tr>
+                        </thead>
+                        <tbody id="eventsTableBody">
+                            <tr>
+                                <td colspan="6" class="text-center">Loading...</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Loading Spinner -->
+<div id="loadingSpinner" class="text-center" style="display: none;">
+    <div class="spinner-border text-primary" role="status">
+        <span class="visually-hidden">Loading...</span>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let riskLevelChart, riskTypeChart;
+
+// Initialize dashboard
+document.addEventListener('DOMContentLoaded', function() {
+    loadDashboardData();
+});
+
+function loadDashboardData() {
+    document.getElementById('loadingSpinner').style.display = 'block';
+    
+    fetch('/api/dashboard-data')
+        .then(response => response.json())
+        .then(data => {
+            updateStatistics(data.statistics);
+            updateCharts(data.statistics);
+            updateEventsTable(data.events);
+        })
+        .catch(error => {
+            console.error('Error loading dashboard data:', error);
+            showError('Failed to load dashboard data');
+        })
+        .finally(() => {
+            document.getElementById('loadingSpinner').style.display = 'none';
+        });
+}
+
+function updateStatistics(stats) {
+    document.getElementById('high-risk-count').textContent = stats.high_risk_count || 0;
+    document.getElementById('medium-risk-count').textContent = stats.medium_risk_count || 0;
+    document.getElementById('low-risk-count').textContent = stats.low_risk_count || 0;
+    document.getElementById('total-events-count').textContent = stats.total_events || 0;
+}
+
+function updateCharts(stats) {
+    // Risk Level Chart
+    const riskLevelCtx = document.getElementById('riskLevelChart').getContext('2d');
+    if (riskLevelChart) riskLevelChart.destroy();
+    
+    riskLevelChart = new Chart(riskLevelCtx, {
+        type: 'doughnut',
+        data: {
+            labels: ['High Risk', 'Medium Risk', 'Low Risk'],
+            datasets: [{
+                data: [stats.high_risk_count || 0, stats.medium_risk_count || 0, stats.low_risk_count || 0],
+                backgroundColor: ['#dc3545', '#fd7e14', '#198754']
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false
+        }
+    });
+
+    // Risk Type Chart
+    const riskTypeCtx = document.getElementById('riskTypeChart').getContext('2d');
+    if (riskTypeChart) riskTypeChart.destroy();
+    
+    riskTypeChart = new Chart(riskTypeCtx, {
+        type: 'bar',
+        data: {
+            labels: ['Supply Chain', 'Strategic'],
+            datasets: [{
+                label: 'Risk Events',
+                data: [stats.supply_chain_count || 0, stats.strategic_count || 0],
+                backgroundColor: ['#0d6efd', '#6f42c1']
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {
+                y: {
+                    beginAtZero: true
+                }
+            }
+        }
+    });
+}
+
+function updateEventsTable(events) {
+    const tbody = document.getElementById('eventsTableBody');
+    
+    if (!events || events.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" class="text-center">No events found</td></tr>';
+        return;
+    }
+    
+    tbody.innerHTML = events.slice(0, 10).map(event => `
+        <tr>
+            <td>${new Date(event.published).toLocaleDateString()}</td>
+            <td><a href="${event.link}" target="_blank" class="text-decoration-none">${event.title}</a></td>
+            <td><span class="badge bg-${getRiskLevelColor(event.risk_level)}">${event.risk_level}</span></td>
+            <td><span class="badge bg-secondary">${event.risk_type}</span></td>
+            <td>${event.severity_score}</td>
+            <td>${event.impacted_entity}</td>
+        </tr>
+    `).join('');
+}
+
+function getRiskLevelColor(level) {
+    switch(level) {
+        case 'High': return 'danger';
+        case 'Medium': return 'warning';
+        case 'Low': return 'success';
+        default: return 'secondary';
+    }
+}
+
+function refreshData() {
+    loadDashboardData();
+}
+
+function showError(message) {
+    alert('Error: ' + message);
+}
+</script>
+{% endblock %}
