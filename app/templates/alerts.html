@@ -5,23 +5,445 @@
 {% block content %}
 <div class="row">
     <div class="col-12">
-        <h1><i class="fas fa-bell"></i> Risk Alerts</h1>
-        <p class="text-muted">Real-time risk alerts and notifications</p>
+        <div class="d-flex justify-content-between align-items-center mb-4">
+            <div>
+                <h1><i class="fas fa-bell"></i> Risk Alerts</h1>
+                <p class="text-muted">Real-time risk alerts and notifications</p>
+            </div>
+            <div class="d-flex align-items-center gap-3">
+                <div class="d-flex align-items-center">
+                    <span class="badge bg-success me-2" id="alertLiveIndicator">
+                        <i class="fas fa-circle" id="alertLiveIcon"></i> LIVE
+                    </span>
+                    <small class="text-muted">Last updated: <span id="alertLastUpdated">-</span></small>
+                </div>
+                <div class="form-check form-switch">
+                    <input class="form-check-input" type="checkbox" id="alertAutoRefresh" checked>
+                    <label class="form-check-label" for="alertAutoRefresh">
+                        Auto-refresh (2s)
+                    </label>
+                </div>
+                <button class="btn btn-outline-primary" onclick="refreshAlerts()">
+                    <i class="fas fa-sync-alt" id="alertRefreshIcon"></i> Refresh
+                </button>
+            </div>
+        </div>
     </div>
 </div>
 
-<div class="row">
-    <div class="col-12">
-        <div class="card">
-            <div class="card-header">
-                <h5><i class="fas fa-exclamation-triangle"></i> Active Alerts</h5>
-            </div>
+<!-- Alert Statistics Cards -->
+<div class="row mb-4">
+    <div class="col-md-3">
+        <div class="card text-white bg-danger">
             <div class="card-body">
-                <div class="alert alert-info">
-                    <i class="fas fa-info-circle"></i> Alert system is being developed. Check back soon for real-time risk notifications.
+                <div class="d-flex justify-content-between">
+                    <div>
+                        <h4 class="card-title" id="criticalAlertsCount">-</h4>
+                        <p class="card-text">Critical Alerts</p>
+                    </div>
+                    <div class="align-self-center">
+                        <i class="fas fa-exclamation-triangle fa-2x"></i>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-3">
+        <div class="card text-white bg-warning">
+            <div class="card-body">
+                <div class="d-flex justify-content-between">
+                    <div>
+                        <h4 class="card-title" id="highAlertsCount">-</h4>
+                        <p class="card-text">High Priority</p>
+                    </div>
+                    <div class="align-self-center">
+                        <i class="fas fa-exclamation-circle fa-2x"></i>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-3">
+        <div class="card text-white bg-info">
+            <div class="card-body">
+                <div class="d-flex justify-content-between">
+                    <div>
+                        <h4 class="card-title" id="activeAlertsCount">-</h4>
+                        <p class="card-text">Active Alerts</p>
+                    </div>
+                    <div class="align-self-center">
+                        <i class="fas fa-bell fa-2x"></i>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-3">
+        <div class="card text-white bg-secondary">
+            <div class="card-body">
+                <div class="d-flex justify-content-between">
+                    <div>
+                        <h4 class="card-title" id="recentAlertsCount">-</h4>
+                        <p class="card-text">Last 24h</p>
+                    </div>
+                    <div class="align-self-center">
+                        <i class="fas fa-clock fa-2x"></i>
+                    </div>
                 </div>
             </div>
         </div>
     </div>
 </div>
+
+<!-- Active Alerts Table -->
+<div class="row">
+    <div class="col-12">
+        <div class="card">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h5><i class="fas fa-exclamation-triangle"></i> Active Alerts</h5>
+                <div>
+                    <button class="btn btn-sm btn-outline-success" onclick="acknowledgeAllAlerts()">
+                        <i class="fas fa-check"></i> Acknowledge All
+                    </button>
+                </div>
+            </div>
+            <div class="card-body">
+                <div class="table-responsive">
+                    <table class="table table-striped" id="alertsTable">
+                        <thead>
+                            <tr>
+                                <th>Time</th>
+                                <th>Type</th>
+                                <th>Title</th>
+                                <th>Message</th>
+                                <th>Severity</th>
+                                <th>Entity</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="alertsTableBody">
+                            <tr>
+                                <td colspan="7" class="text-center">Loading alerts...</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Loading Spinner -->
+<div id="alertLoadingSpinner" class="text-center" style="display: none;">
+    <div class="spinner-border text-primary" role="status">
+        <span class="visually-hidden">Loading...</span>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let alertAutoRefreshInterval;
+let isRefreshingAlerts = false;
+
+// Initialize alerts page
+document.addEventListener('DOMContentLoaded', function() {
+    loadAlertsData();
+    setupAlertAutoRefresh();
+    setupAlertEventListeners();
+    requestNotificationPermission();
+});
+
+function setupAlertAutoRefresh() {
+    // Start auto-refresh every 2 seconds
+    alertAutoRefreshInterval = setInterval(() => {
+        if (document.getElementById('alertAutoRefresh').checked && !isRefreshingAlerts) {
+            loadAlertsData(true); // Silent refresh
+        }
+    }, 2000);
+}
+
+function setupAlertEventListeners() {
+    // Auto-refresh toggle
+    document.getElementById('alertAutoRefresh').addEventListener('change', function() {
+        if (this.checked) {
+            setupAlertAutoRefresh();
+            updateAlertLiveIndicator(true);
+        } else {
+            clearInterval(alertAutoRefreshInterval);
+            updateAlertLiveIndicator(false);
+        }
+    });
+}
+
+function loadAlertsData(silent = false) {
+    if (isRefreshingAlerts) return;
+    
+    isRefreshingAlerts = true;
+    
+    if (!silent) {
+        document.getElementById('alertLoadingSpinner').style.display = 'block';
+        document.getElementById('alertRefreshIcon').classList.add('fa-spin');
+    }
+    
+    flashAlertLiveIndicator();
+    
+    // Fetch alerts and statistics in parallel
+    Promise.all([
+        fetch('/api/alerts').then(response => response.json()),
+        fetch('/api/alert-statistics').then(response => response.json())
+    ])
+        .then(([alertsData, statsData]) => {
+            updateAlertStatistics(statsData.statistics);
+            updateAlertsTable(alertsData.alerts);
+            updateAlertLastUpdatedTime();
+            
+            // Check for new critical alerts for notifications
+            if (silent) {
+                checkForNewCriticalAlerts(alertsData.alerts);
+            }
+        })
+        .catch(error => {
+            console.error('Error loading alerts data:', error);
+            if (!silent) {
+                showAlertError('Failed to load alerts data');
+            }
+            updateAlertLiveIndicator(false);
+        })
+        .finally(() => {
+            isRefreshingAlerts = false;
+            if (!silent) {
+                document.getElementById('alertLoadingSpinner').style.display = 'none';
+            }
+            document.getElementById('alertRefreshIcon').classList.remove('fa-spin');
+        });
+}
+
+function updateAlertStatistics(stats) {
+    const severityDist = stats.severity_distribution || {};
+    
+    document.getElementById('criticalAlertsCount').textContent = severityDist.critical || 0;
+    document.getElementById('highAlertsCount').textContent = severityDist.high || 0;
+    document.getElementById('activeAlertsCount').textContent = stats.active_alerts || 0;
+    document.getElementById('recentAlertsCount').textContent = stats.recent_alerts_24h || 0;
+}
+
+function updateAlertsTable(alerts) {
+    const tbody = document.getElementById('alertsTableBody');
+    
+    if (!alerts || alerts.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="7" class="text-center text-success"><i class="fas fa-check-circle"></i> No active alerts</td></tr>';
+        return;
+    }
+    
+    tbody.innerHTML = alerts.map(alert => `
+        <tr class="alert-row" data-alert-id="${alert.id}">
+            <td><small>${new Date(alert.created_at).toLocaleString()}</small></td>
+            <td><span class="badge bg-secondary">${alert.alert_type}</span></td>
+            <td><strong>${alert.title}</strong></td>
+            <td>${alert.message}</td>
+            <td><span class="badge bg-${getSeverityColor(alert.severity)}">${alert.severity}</span></td>
+            <td>${alert.entity_affected || '-'}</td>
+            <td>
+                <button class="btn btn-sm btn-outline-success" onclick="acknowledgeAlert(${alert.id})">
+                    <i class="fas fa-check"></i> Ack
+                </button>
+            </td>
+        </tr>
+    `).join('');
+}
+
+function getSeverityColor(severity) {
+    switch(severity?.toLowerCase()) {
+        case 'critical': return 'danger';
+        case 'high': return 'warning';
+        case 'medium': return 'info';
+        case 'low': return 'secondary';
+        default: return 'secondary';
+    }
+}
+
+function acknowledgeAlert(alertId) {
+    fetch(`/api/alerts/${alertId}/acknowledge`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+            acknowledged_by: 'Dashboard User'
+        })
+    })
+    .then(response => response.json())
+    .then(data => {
+        if (data.success) {
+            // Remove the alert row with animation
+            const row = document.querySelector(`tr[data-alert-id="${alertId}"]`);
+            if (row) {
+                row.style.opacity = '0.5';
+                setTimeout(() => {
+                    loadAlertsData(true); // Refresh to update counts
+                }, 500);
+            }
+            showAlertSuccess('Alert acknowledged successfully');
+        } else {
+            showAlertError(data.message || 'Failed to acknowledge alert');
+        }
+    })
+    .catch(error => {
+        console.error('Error acknowledging alert:', error);
+        showAlertError('Failed to acknowledge alert');
+    });
+}
+
+function acknowledgeAllAlerts() {
+    const alertRows = document.querySelectorAll('.alert-row');
+    if (alertRows.length === 0) {
+        showAlertInfo('No alerts to acknowledge');
+        return;
+    }
+    
+    if (confirm('Are you sure you want to acknowledge all active alerts?')) {
+        const alertIds = Array.from(alertRows).map(row => row.dataset.alertId);
+        
+        Promise.all(alertIds.map(id => 
+            fetch(`/api/alerts/${id}/acknowledge`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ acknowledged_by: 'Dashboard User' })
+            })
+        ))
+        .then(() => {
+            loadAlertsData(true);
+            showAlertSuccess('All alerts acknowledged successfully');
+        })
+        .catch(error => {
+            console.error('Error acknowledging all alerts:', error);
+            showAlertError('Failed to acknowledge some alerts');
+        });
+    }
+}
+
+function refreshAlerts() {
+    loadAlertsData();
+}
+
+function updateAlertLiveIndicator(isLive) {
+    const indicator = document.getElementById('alertLiveIndicator');
+    const icon = document.getElementById('alertLiveIcon');
+    
+    if (isLive) {
+        indicator.className = 'badge bg-success me-2';
+        icon.className = 'fas fa-circle';
+        indicator.innerHTML = '<i class="fas fa-circle" id="alertLiveIcon"></i> LIVE';
+    } else {
+        indicator.className = 'badge bg-secondary me-2';
+        icon.className = 'fas fa-pause';
+        indicator.innerHTML = '<i class="fas fa-pause" id="alertLiveIcon"></i> PAUSED';
+    }
+}
+
+function flashAlertLiveIndicator() {
+    const icon = document.getElementById('alertLiveIcon');
+    if (icon) {
+        icon.style.opacity = '0.3';
+        setTimeout(() => {
+            icon.style.opacity = '1';
+        }, 200);
+    }
+}
+
+function updateAlertLastUpdatedTime() {
+    const now = new Date();
+    const timeString = now.toLocaleTimeString();
+    document.getElementById('alertLastUpdated').textContent = timeString;
+}
+
+// Browser notifications
+function requestNotificationPermission() {
+    if ('Notification' in window && Notification.permission === 'default') {
+        Notification.requestPermission();
+    }
+}
+
+let lastAlertCount = 0;
+
+function checkForNewCriticalAlerts(alerts) {
+    const criticalAlerts = alerts.filter(alert => 
+        alert.severity === 'critical' || alert.severity === 'high'
+    );
+    
+    if (criticalAlerts.length > lastAlertCount) {
+        const newAlerts = criticalAlerts.slice(lastAlertCount);
+        newAlerts.forEach(alert => {
+            showBrowserNotification(alert);
+            playAlertSound();
+        });
+    }
+    
+    lastAlertCount = criticalAlerts.length;
+}
+
+function showBrowserNotification(alert) {
+    if ('Notification' in window && Notification.permission === 'granted') {
+        new Notification(`🚨 ${alert.title}`, {
+            body: alert.message,
+            icon: '/static/favicon.ico',
+            tag: `alert-${alert.id}`
+        });
+    }
+}
+
+function playAlertSound() {
+    // Create a simple beep sound
+    try {
+        const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+        const oscillator = audioContext.createOscillator();
+        const gainNode = audioContext.createGain();
+        
+        oscillator.connect(gainNode);
+        gainNode.connect(audioContext.destination);
+        
+        oscillator.frequency.value = 800;
+        oscillator.type = 'sine';
+        
+        gainNode.gain.setValueAtTime(0.3, audioContext.currentTime);
+        gainNode.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + 0.5);
+        
+        oscillator.start(audioContext.currentTime);
+        oscillator.stop(audioContext.currentTime + 0.5);
+    } catch (e) {
+        console.log('Audio not supported');
+    }
+}
+
+function showAlertSuccess(message) {
+    showAlertNotification(message, 'success');
+}
+
+function showAlertError(message) {
+    showAlertNotification(message, 'danger');
+}
+
+function showAlertInfo(message) {
+    showAlertNotification(message, 'info');
+}
+
+function showAlertNotification(message, type) {
+    const alertDiv = document.createElement('div');
+    alertDiv.className = `alert alert-${type} alert-dismissible fade show position-fixed`;
+    alertDiv.style.cssText = 'top: 20px; right: 20px; z-index: 9999; max-width: 300px;';
+    alertDiv.innerHTML = `
+        <strong>${type === 'success' ? 'Success:' : type === 'danger' ? 'Error:' : 'Info:'}</strong> ${message}
+        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+    `;
+    document.body.appendChild(alertDiv);
+    
+    // Auto-remove after 5 seconds
+    setTimeout(() => {
+        if (alertDiv.parentNode) {
+            alertDiv.parentNode.removeChild(alertDiv);
+        }
+    }, 5000);
+}
+</script>
 {% endblock %}

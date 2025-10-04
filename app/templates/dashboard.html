@@ -7,9 +7,23 @@
     <div class="col-12">
         <div class="d-flex justify-content-between align-items-center mb-4">
             <h1><i class="fas fa-tachometer-alt"></i> Risk Dashboard</h1>
-            <button class="btn btn-primary" onclick="refreshData()">
-                <i class="fas fa-sync-alt"></i> Refresh Data
-            </button>
+            <div class="d-flex align-items-center gap-3">
+                <div class="d-flex align-items-center">
+                    <span class="badge bg-success me-2" id="liveIndicator">
+                        <i class="fas fa-circle" id="liveIcon"></i> LIVE
+                    </span>
+                    <small class="text-muted">Last updated: <span id="lastUpdated">-</span></small>
+                </div>
+                <div class="form-check form-switch">
+                    <input class="form-check-input" type="checkbox" id="autoRefreshToggle" checked>
+                    <label class="form-check-label" for="autoRefreshToggle">
+                        Auto-refresh (1s)
+                    </label>
+                </div>
+                <button class="btn btn-primary" onclick="refreshData()">
+                    <i class="fas fa-sync-alt" id="refreshIcon"></i> Refresh Data
+                </button>
+            </div>
         </div>
     </div>
 </div>
@@ -80,23 +94,54 @@
 
 <!-- Charts Row -->
 <div class="row mb-4">
-    <div class="col-md-6">
+    <div class="col-md-4">
         <div class="card">
             <div class="card-header">
                 <h5><i class="fas fa-chart-pie"></i> Risk Level Distribution</h5>
             </div>
             <div class="card-body">
-                <canvas id="riskLevelChart" height="300"></canvas>
+                <canvas id="riskLevelChart" height="250"></canvas>
             </div>
         </div>
     </div>
-    <div class="col-md-6">
+    <div class="col-md-4">
         <div class="card">
             <div class="card-header">
                 <h5><i class="fas fa-chart-bar"></i> Risk Type Distribution</h5>
             </div>
             <div class="card-body">
-                <canvas id="riskTypeChart" height="300"></canvas>
+                <canvas id="riskTypeChart" height="250"></canvas>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="card">
+            <div class="card-header">
+                <h5><i class="fas fa-server"></i> System Status</h5>
+            </div>
+            <div class="card-body">
+                <div class="row text-center">
+                    <div class="col-6">
+                        <div class="mb-3">
+                            <h6 class="text-muted">Database Records</h6>
+                            <h4 id="dbRecordsCount" class="text-primary">-</h4>
+                        </div>
+                    </div>
+                    <div class="col-6">
+                        <div class="mb-3">
+                            <h6 class="text-muted">Analyzed</h6>
+                            <h4 id="analyzedCount" class="text-success">-</h4>
+                        </div>
+                    </div>
+                    <div class="col-12">
+                        <div class="mb-2">
+                            <small class="text-muted">Collection Interval: <span id="collectionInterval">-</span></small>
+                        </div>
+                        <div class="mb-2">
+                            <small class="text-muted">System Status: <span id="systemStatus" class="badge bg-success">Operational</span></small>
+                        </div>
+                    </div>
+                </div>
             </div>
         </div>
     </div>
@@ -145,28 +190,77 @@
 {% block scripts %}
 <script>
 let riskLevelChart, riskTypeChart;
+let autoRefreshInterval;
+let isRefreshing = false;
 
 // Initialize dashboard
 document.addEventListener('DOMContentLoaded', function() {
     loadDashboardData();
+    setupAutoRefresh();
+    setupEventListeners();
 });
 
-function loadDashboardData() {
-    document.getElementById('loadingSpinner').style.display = 'block';
+function setupAutoRefresh() {
+    // Start auto-refresh every 1 second
+    autoRefreshInterval = setInterval(() => {
+        if (document.getElementById('autoRefreshToggle').checked && !isRefreshing) {
+            loadDashboardData(true); // Silent refresh
+        }
+    }, 1000);
+}
+
+function setupEventListeners() {
+    // Auto-refresh toggle
+    document.getElementById('autoRefreshToggle').addEventListener('change', function() {
+        if (this.checked) {
+            setupAutoRefresh();
+            updateLiveIndicator(true);
+        } else {
+            clearInterval(autoRefreshInterval);
+            updateLiveIndicator(false);
+        }
+    });
+}
+
+function loadDashboardData(silent = false) {
+    if (isRefreshing) return; // Prevent multiple simultaneous requests
     
-    fetch('/api/dashboard-data')
-        .then(response => response.json())
-        .then(data => {
-            updateStatistics(data.statistics);
-            updateCharts(data.statistics);
-            updateEventsTable(data.events);
+    isRefreshing = true;
+    
+    if (!silent) {
+        document.getElementById('loadingSpinner').style.display = 'block';
+        // Animate refresh icon
+        document.getElementById('refreshIcon').classList.add('fa-spin');
+    }
+    
+    // Flash live indicator
+    flashLiveIndicator();
+    
+    // Fetch dashboard data and system status in parallel
+    Promise.all([
+        fetch('/api/dashboard-data').then(response => response.json()),
+        fetch('/api/system-status').then(response => response.json())
+    ])
+        .then(([dashboardData, statusData]) => {
+            updateStatistics(dashboardData.statistics);
+            updateCharts(dashboardData.statistics);
+            updateEventsTable(dashboardData.events);
+            updateSystemStatus(statusData);
+            updateLastUpdatedTime();
         })
         .catch(error => {
             console.error('Error loading dashboard data:', error);
-            showError('Failed to load dashboard data');
+            if (!silent) {
+                showError('Failed to load dashboard data');
+            }
+            updateLiveIndicator(false);
         })
         .finally(() => {
-            document.getElementById('loadingSpinner').style.display = 'none';
+            isRefreshing = false;
+            if (!silent) {
+                document.getElementById('loadingSpinner').style.display = 'none';
+            }
+            document.getElementById('refreshIcon').classList.remove('fa-spin');
         });
 }
 
@@ -256,8 +350,80 @@ function refreshData() {
     loadDashboardData();
 }
 
+function updateLiveIndicator(isLive) {
+    const indicator = document.getElementById('liveIndicator');
+    const icon = document.getElementById('liveIcon');
+    
+    if (isLive) {
+        indicator.className = 'badge bg-success me-2';
+        icon.className = 'fas fa-circle';
+        indicator.innerHTML = '<i class="fas fa-circle" id="liveIcon"></i> LIVE';
+    } else {
+        indicator.className = 'badge bg-secondary me-2';
+        icon.className = 'fas fa-pause';
+        indicator.innerHTML = '<i class="fas fa-pause" id="liveIcon"></i> PAUSED';
+    }
+}
+
+function flashLiveIndicator() {
+    const icon = document.getElementById('liveIcon');
+    if (icon) {
+        icon.style.opacity = '0.3';
+        setTimeout(() => {
+            icon.style.opacity = '1';
+        }, 200);
+    }
+}
+
+function updateLastUpdatedTime() {
+    const now = new Date();
+    const timeString = now.toLocaleTimeString();
+    document.getElementById('lastUpdated').textContent = timeString;
+}
+
+function updateSystemStatus(statusData) {
+    if (statusData.success && statusData.database) {
+        const db = statusData.database;
+        
+        // Update database counts
+        document.getElementById('dbRecordsCount').textContent = db.total_records || 0;
+        document.getElementById('analyzedCount').textContent = db.analyzed_records || 0;
+        
+        // Update collection interval
+        const interval = statusData.update_intervals?.news_collection || 300;
+        const intervalText = interval < 60 ? `${interval}s` : `${Math.round(interval/60)}m`;
+        document.getElementById('collectionInterval').textContent = intervalText;
+        
+        // Update system status
+        const statusElement = document.getElementById('systemStatus');
+        if (statusData.system_status === 'operational') {
+            statusElement.className = 'badge bg-success';
+            statusElement.textContent = 'Operational';
+        } else {
+            statusElement.className = 'badge bg-danger';
+            statusElement.textContent = 'Error';
+        }
+    }
+}
+
 function showError(message) {
-    alert('Error: ' + message);
+    console.error('Dashboard Error:', message);
+    // Show a non-intrusive error notification
+    const errorDiv = document.createElement('div');
+    errorDiv.className = 'alert alert-danger alert-dismissible fade show position-fixed';
+    errorDiv.style.cssText = 'top: 20px; right: 20px; z-index: 9999; max-width: 300px;';
+    errorDiv.innerHTML = `
+        <strong>Error:</strong> ${message}
+        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+    `;
+    document.body.appendChild(errorDiv);
+    
+    // Auto-remove after 5 seconds
+    setTimeout(() => {
+        if (errorDiv.parentNode) {
+            errorDiv.parentNode.removeChild(errorDiv);
+        }
+    }, 5000);
 }
 </script>
 {% endblock %}

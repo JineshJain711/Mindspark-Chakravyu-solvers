@@ -1,6 +1,7 @@
 from app import create_app
 import threading
 import time
+from datetime import datetime
 from app.services.news_collector import init_news_collector, news_collector
 from app.services.risk_predictor import init_risk_predictor, risk_predictor
 from app.config import DevelopmentConfig
@@ -15,26 +16,33 @@ def background_news_collector(app):
         local_news_collector = NewsCollector(app)
         local_risk_predictor = RiskPredictor(app)
         
+        # Get update interval from config
+        update_interval = app.config['UPDATE_INTERVALS']['news_collection']
+        
+        print(f"🔄 Background news collection started (every {update_interval} seconds)")
+        
         while True:
             try:
-                # Collect news every 30 minutes
+                # Collect news
                 if local_news_collector is not None:
-                    local_news_collector.collect_and_store_news()
+                    collected_count = local_news_collector.collect_and_store_news()
+                    print(f"📰 Collected {collected_count} new articles")
                 else:
                     print("❌ News collector not initialized")
                 
                 # Analyze unanalyzed articles
                 if local_risk_predictor is not None:
-                    local_risk_predictor.analyze_unanalyzed_articles()
+                    analyzed_count = local_risk_predictor.analyze_unanalyzed_articles()
+                    print(f"🔍 Analyzed {analyzed_count} articles")
                 else:
                     print("❌ Risk predictor not initialized")
                     
-                print("✅ Background news collection completed")
+                print(f"✅ Background collection cycle completed at {datetime.now().strftime('%H:%M:%S')}")
             except Exception as e:
                 print(f"❌ Background collection error: {e}")
             
-            # Wait 30 minutes
-            time.sleep(1800)  # 30 minutes
+            # Wait for configured interval
+            time.sleep(update_interval)
 
 if __name__ == '__main__':
     app = create_app('development')

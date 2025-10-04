@@ -33,8 +33,29 @@ class Config:
     
     # Update Intervals (seconds)
     UPDATE_INTERVALS = {
-        'news_collection': 1800,  # 30 minutes
-        'dashboard_refresh': 30   # 30 seconds
+        'news_collection': 300,   # 5 minutes for live updates
+        'dashboard_refresh': 1    # 1 second for real-time dashboard
+    }
+    
+    # Alert Configuration
+    ALERT_THRESHOLDS = {
+        'high_risk_severity': 75,      # Alert when severity >= 75
+        'critical_keywords': [         # Keywords that trigger immediate alerts
+            'shutdown', 'recall', 'crisis', 'emergency', 'critical', 
+            'severe', 'major disruption', 'supply shortage', 'strike'
+        ],
+        'entity_impact_threshold': 3,   # Alert when same entity has 3+ risks in 24h
+        'risk_spike_threshold': 5,      # Alert when 5+ high risks in 1 hour
+        'notification_cooldown': 300    # 5 minutes between similar alerts
+    }
+    
+    # Alert Types
+    ALERT_TYPES = {
+        'HIGH_SEVERITY': 'High Severity Risk Detected',
+        'CRITICAL_KEYWORD': 'Critical Keyword Alert',
+        'ENTITY_IMPACT': 'Multiple Risks for Same Entity',
+        'RISK_SPIKE': 'Risk Spike Detected',
+        'SYSTEM_ERROR': 'System Error Alert'
     }
 
 

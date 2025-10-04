@@ -117,9 +117,49 @@ def init_db(app):
                 total_risks INTEGER,
                 high_risks INTEGER,
                 medium_risks INTEGER,
-                low_risks INTEGER,
-                avg_severity FLOAT,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        ''')
+    
+    # Alerts table
+    if app.config.get('DATABASE_TYPE') == 'mysql':
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS alerts (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                alert_type VARCHAR(50) NOT NULL,
+                title VARCHAR(255) NOT NULL,
+                message TEXT NOT NULL,
+                severity VARCHAR(20) DEFAULT 'medium',
+                risk_event_id VARCHAR(255),
+                entity_affected VARCHAR(255),
+                is_acknowledged BOOLEAN DEFAULT FALSE,
+                acknowledged_by VARCHAR(100),
+                acknowledged_at TIMESTAMP NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                expires_at TIMESTAMP NULL,
+                metadata JSON,
+                INDEX idx_alert_type (alert_type),
+                INDEX idx_severity (severity),
+                INDEX idx_created_at (created_at),
+                INDEX idx_acknowledged (is_acknowledged)
+            )
+        ''')
+    else:
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS alerts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                alert_type TEXT NOT NULL,
+                title TEXT NOT NULL,
+                message TEXT NOT NULL,
+                severity TEXT DEFAULT 'medium',
+                risk_event_id TEXT,
+                entity_affected TEXT,
+                is_acknowledged BOOLEAN DEFAULT FALSE,
+                acknowledged_by TEXT,
+                acknowledged_at TIMESTAMP,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                expires_at TIMESTAMP,
+                metadata TEXT
             )
         ''')
     
@@ -129,6 +169,9 @@ def init_db(app):
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_risk_type ON risk_events(risk_type)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_created_at ON risk_events(created_at)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_impacted_entity ON risk_events(impacted_entity)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_alert_type ON alerts(alert_type)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_alert_severity ON alerts(severity)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_alert_created ON alerts(created_at)')
     
     conn.commit()
     
@@ -435,6 +478,199 @@ def get_database_info(app):
     except Exception as e:
         print(f"Error getting database info: {e}")
         return {}
+    finally:
+        cursor.close()
+        conn.close()
+
+def save_alert(app, alert_data):
+    """Save alert to database"""
+    conn = get_db_connection(app)
+    cursor = conn.cursor()
+    
+    try:
+        if app.config.get('DATABASE_TYPE') == 'mysql':
+            cursor.execute('''
+                INSERT INTO alerts 
+                (alert_type, title, message, severity, risk_event_id, entity_affected, 
+                 expires_at, metadata)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            ''', (
+                alert_data['alert_type'],
+                alert_data['title'],
+                alert_data['message'],
+                alert_data.get('severity', 'medium'),
+                alert_data.get('risk_event_id'),
+                alert_data.get('entity_affected'),
+                alert_data.get('expires_at'),
+                json.dumps(alert_data.get('metadata', {}))
+            ))
+        else:
+            cursor.execute('''
+                INSERT INTO alerts 
+                (alert_type, title, message, severity, risk_event_id, entity_affected, 
+                 expires_at, metadata)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ''', (
+                alert_data['alert_type'],
+                alert_data['title'],
+                alert_data['message'],
+                alert_data.get('severity', 'medium'),
+                alert_data.get('risk_event_id'),
+                alert_data.get('entity_affected'),
+                alert_data.get('expires_at'),
+                json.dumps(alert_data.get('metadata', {}))
+            ))
+        
+        conn.commit()
+        return cursor.lastrowid
+        
+    except Exception as e:
+        print(f"Error saving alert: {e}")
+        conn.rollback()
+        raise
+    finally:
+        if app.config.get('DATABASE_TYPE') == 'mysql':
+            cursor.close()
+        conn.close()
+
+def get_active_alerts(app, limit=50):
+    """Get active (unacknowledged) alerts"""
+    conn = get_db_connection(app)
+    
+    if app.config.get('DATABASE_TYPE') == 'mysql':
+        cursor = conn.cursor(dictionary=True)
+    else:
+        conn.row_factory = sqlite3.Row
+        cursor = conn.cursor()
+    
+    try:
+        query = '''
+            SELECT * FROM alerts 
+            WHERE is_acknowledged = FALSE 
+            AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP)
+            ORDER BY created_at DESC 
+        '''
+        
+        if app.config.get('DATABASE_TYPE') == 'mysql':
+            query += 'LIMIT %s'
+            cursor.execute(query, (limit,))
+        else:
+            query += 'LIMIT ?'
+            cursor.execute(query, (limit,))
+        
+        alerts = cursor.fetchall()
+        
+        if app.config.get('DATABASE_TYPE') != 'mysql':
+            alerts = [dict(alert) for alert in alerts]
+        
+        # Parse metadata JSON
+        for alert in alerts:
+            if alert.get('metadata'):
+                try:
+                    alert['metadata'] = json.loads(alert['metadata'])
+                except:
+                    alert['metadata'] = {}
+        
+        return alerts
+        
+    except Exception as e:
+        print(f"Error fetching alerts: {e}")
+        return []
+    finally:
+        cursor.close()
+        conn.close()
+
+def acknowledge_alert(app, alert_id, acknowledged_by=None):
+    """Acknowledge an alert"""
+    conn = get_db_connection(app)
+    cursor = conn.cursor()
+    
+    try:
+        if app.config.get('DATABASE_TYPE') == 'mysql':
+            cursor.execute('''
+                UPDATE alerts 
+                SET is_acknowledged = TRUE, acknowledged_by = %s, acknowledged_at = CURRENT_TIMESTAMP
+                WHERE id = %s
+            ''', (acknowledged_by, alert_id))
+        else:
+            cursor.execute('''
+                UPDATE alerts 
+                SET is_acknowledged = TRUE, acknowledged_by = ?, acknowledged_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+            ''', (acknowledged_by, alert_id))
+        
+        conn.commit()
+        return cursor.rowcount > 0
+        
+    except Exception as e:
+        print(f"Error acknowledging alert: {e}")
+        conn.rollback()
+        return False
+    finally:
+        if app.config.get('DATABASE_TYPE') == 'mysql':
+            cursor.close()
+        conn.close()
+
+def get_alert_statistics(app):
+    """Get alert statistics"""
+    conn = get_db_connection(app)
+    
+    if app.config.get('DATABASE_TYPE') == 'mysql':
+        cursor = conn.cursor(dictionary=True)
+    else:
+        conn.row_factory = sqlite3.Row
+        cursor = conn.cursor()
+    
+    try:
+        # Active alerts count
+        cursor.execute('''
+            SELECT COUNT(*) as active_count FROM alerts 
+            WHERE is_acknowledged = FALSE 
+            AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP)
+        ''')
+        active_count = cursor.fetchone()
+        
+        # Alerts by severity
+        cursor.execute('''
+            SELECT severity, COUNT(*) as count FROM alerts 
+            WHERE is_acknowledged = FALSE 
+            AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP)
+            GROUP BY severity
+        ''')
+        severity_counts = cursor.fetchall()
+        
+        # Recent alerts (last 24 hours)
+        if app.config.get('DATABASE_TYPE') == 'mysql':
+            cursor.execute('''
+                SELECT COUNT(*) as recent_count FROM alerts 
+                WHERE created_at >= DATE_SUB(NOW(), INTERVAL 24 HOUR)
+            ''')
+        else:
+            cursor.execute('''
+                SELECT COUNT(*) as recent_count FROM alerts 
+                WHERE datetime(created_at) >= datetime('now', '-24 hours')
+            ''')
+        recent_count = cursor.fetchone()
+        
+        # Convert to dictionaries
+        if app.config.get('DATABASE_TYPE') != 'mysql':
+            active_count = dict(active_count) if active_count else {'active_count': 0}
+            severity_counts = [dict(row) for row in severity_counts]
+            recent_count = dict(recent_count) if recent_count else {'recent_count': 0}
+        
+        return {
+            'active_alerts': active_count.get('active_count', 0) or 0,
+            'recent_alerts_24h': recent_count.get('recent_count', 0) or 0,
+            'severity_distribution': {row['severity']: row['count'] for row in severity_counts}
+        }
+        
+    except Exception as e:
+        print(f"Error fetching alert statistics: {e}")
+        return {
+            'active_alerts': 0,
+            'recent_alerts_24h': 0,
+            'severity_distribution': {}
+        }
     finally:
         cursor.close()
         conn.close()

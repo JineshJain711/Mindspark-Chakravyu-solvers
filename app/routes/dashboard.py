@@ -75,3 +75,99 @@ def refresh_news():
             'success': False,
             'message': f'Error: {str(e)}'
         }), 500
+
+@dashboard_bp.route('/api/system-status')
+def system_status():
+    """Get real-time system status"""
+    try:
+        from app.services.database_manager import get_database_info
+        from datetime import datetime
+        
+        db_info = get_database_info(current_app)
+        
+        return jsonify({
+            'success': True,
+            'timestamp': datetime.now().isoformat(),
+            'database': db_info,
+            'update_intervals': current_app.config.get('UPDATE_INTERVALS', {}),
+            'system_status': 'operational'
+        })
+    except Exception as e:
+        return jsonify({
+            'success': False,
+            'message': f'Error: {str(e)}',
+            'system_status': 'error'
+        }), 500
+
+@dashboard_bp.route('/api/alerts')
+def get_alerts():
+    """Get active alerts"""
+    try:
+        from app.services.database_manager import get_active_alerts
+        
+        limit = request.args.get('limit', 50, type=int)
+        alerts = get_active_alerts(current_app, limit)
+        
+        return jsonify({
+            'success': True,
+            'alerts': alerts,
+            'count': len(alerts)
+        })
+    except Exception as e:
+        return jsonify({
+            'success': False,
+            'message': f'Error: {str(e)}',
+            'alerts': [],
+            'count': 0
+        }), 500
+
+@dashboard_bp.route('/api/alerts/<int:alert_id>/acknowledge', methods=['POST'])
+def acknowledge_alert_endpoint(alert_id):
+    """Acknowledge an alert"""
+    try:
+        from app.services.database_manager import acknowledge_alert
+        
+        data = request.get_json() or {}
+        acknowledged_by = data.get('acknowledged_by', 'User')
+        
+        success = acknowledge_alert(current_app, alert_id, acknowledged_by)
+        
+        if success:
+            return jsonify({
+                'success': True,
+                'message': 'Alert acknowledged successfully'
+            })
+        else:
+            return jsonify({
+                'success': False,
+                'message': 'Alert not found or already acknowledged'
+            }), 404
+            
+    except Exception as e:
+        return jsonify({
+            'success': False,
+            'message': f'Error: {str(e)}'
+        }), 500
+
+@dashboard_bp.route('/api/alert-statistics')
+def alert_statistics():
+    """Get alert statistics"""
+    try:
+        from app.services.database_manager import get_alert_statistics
+        
+        stats = get_alert_statistics(current_app)
+        
+        return jsonify({
+            'success': True,
+            'statistics': stats
+        })
+    except Exception as e:
+        return jsonify({
+            'success': False,
+            'message': f'Error: {str(e)}',
+            'statistics': {
+                'active_alerts': 0,
+                'recent_alerts_24h': 0,
+                'severity_distribution': {}
+            }
+        }), 500
